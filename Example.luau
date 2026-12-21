@@ -93,3 +93,4 @@ buttons:Button("Unload UI", function()
 end)
 
 window:AddSettings()
+window:AddConfigs("NewBasketUI.json")
