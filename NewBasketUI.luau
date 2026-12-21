@@ -133,7 +133,21 @@ function UI:Window(options)
         if cameraConnection then cameraConnection:Disconnect() end
     end
     self.WindowCorner = corner(self.Frame, 12)
-    new("UIStroke", self.Frame, {Color = Color3.fromRGB(60, 60, 70), Thickness = 1})
+    self.Border = new("UIStroke", self.Frame, {Transparency = 0.38, Thickness = 1.5})
+    local band = new("Frame", self.Frame, {
+        Size = UDim2.new(1, -44, 0, 2), Position = UDim2.fromOffset(22, 58),
+        BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1),
+    })
+    self.Band = new("UIGradient", band, {
+        Transparency = NumberSequence.new(0, 1),
+    })
+    for i = 1, 7 do
+        local stripe = new("Frame", self.Frame, {
+            Size = UDim2.fromOffset(7, 26), Position = UDim2.new(1, -179 + 13 * i, 0, 17),
+            Rotation = 24, BorderSizePixel = 0, BackgroundTransparency = 0.96 - i * 0.11,
+        })
+        self:Track(function() stripe.BackgroundColor3 = self.Accent or Color3.new(1, 1, 1) end)
+    end
     local logo = new("Frame", self.Frame, {
         Position = UDim2.fromOffset(21, 16), Size = UDim2.fromOffset(28, 28),
         BorderSizePixel = 0, Rotation = 30,
@@ -256,29 +270,7 @@ function UI:Window(options)
         restore()
     end
     self.ReleasePointer = release
-    local function hit(point, touch)
-        local offset = point - self.Frame.AbsolutePosition
-        local size = self.Frame.AbsoluteSize
-        local margin = touch and 14 or 9
-        local cornerSize = math.min(touch and 32 or 24, size.Y / 3)
-        if offset.X < -margin or offset.Y < -margin
-            or offset.X > size.X + margin or offset.Y > size.Y + margin then return end
-        local function side(value, extent, range)
-            if value <= range then return -1 end
-            if value >= extent - range then return 1 end
-            return 0
-        end
-        if not self.Minimized then
-            local x = side(offset.X, size.X, cornerSize)
-            local y = side(offset.Y, size.Y, cornerSize)
-            if x ~= 0 and y ~= 0 then return x, y end
-            x = side(offset.X, size.X, margin)
-            y = side(offset.Y, size.Y, margin)
-            if x ~= 0 or y ~= 0 then return x, y end
-        end
-        if offset.Y >= 0 and offset.Y < 60 * scale.Scale and offset.X >= 0
-            and offset.X < size.X - 58 * scale.Scale then return 0, 0 end
-    end
+    local hovered
     local function cursor(point, x, y, touch)
         if not x or (x == 0 and y == 0) then restore() return end
         if not touch then
@@ -303,33 +295,76 @@ function UI:Window(options)
         return origin, nextLength
     end
     local function position(input)
-        if input.UserInputType == Enum.UserInputType.Touch then
-            return Vector2.new(input.Position.X, input.Position.Y) + game:GetService("GuiService"):GetGuiInset()
-        end
-        return UserInputService:GetMouseLocation()
+        return Vector2.new(input.Position.X, input.Position.Y)
     end
-    self:Connect(UserInputService.InputBegan, function(input)
-        local touch = input.UserInputType == Enum.UserInputType.Touch
-        if not self.Gui.Enabled or drag or not left then return end
-        if not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-        local point = position(input)
-        local x, y = hit(point, touch)
-        if not x then return end
-        drag = {input = input, start = point, x = x, y = y, touch = touch,
-            left = left, top = top, width = width, height = height}
-        cursor(point, x, y, touch)
-    end)
+    local function bind(name, x, y, offset, size)
+        local handle = button(self.Frame, "")
+        handle.Name = name
+        handle.Position = offset
+        handle.Size = size
+        handle.ZIndex = name == "TitleDrag" and 10 or 12
+        handle.Selectable = false
+        local resizing = x ~= 0 or y ~= 0
+        if resizing then
+            local grip = new("Frame", handle, {
+                AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(x == 0 and 34 or 2, y == 0 and 34 or 2),
+                BorderSizePixel = 0, BackgroundTransparency = 0.48,
+            })
+            if x ~= 0 and y ~= 0 then
+                grip.Size = UDim2.fromOffset(14, 2)
+                grip.Rotation = -45 * x * y
+            end
+            corner(grip, 1)
+            self:Track(function() grip.BackgroundColor3 = self.Accent or Color3.new(1, 1, 1) end)
+            self.Body:GetPropertyChangedSignal("Visible"):Connect(function()
+                handle.Visible = self.Body.Visible
+            end)
+            handle.MouseEnter:Connect(function()
+                hovered = {area = handle, x = x, y = y}
+                grip.BackgroundTransparency = 0
+                if not drag then cursor(UserInputService:GetMouseLocation(), x, y, false) end
+            end)
+            handle.MouseLeave:Connect(function()
+                grip.BackgroundTransparency = 0.48
+                if hovered and hovered.area == handle then
+                    hovered = nil
+                    if not drag then restore() end
+                end
+            end)
+        end
+        handle.InputBegan:Connect(function(input)
+            local touch = input.UserInputType == Enum.UserInputType.Touch
+            if drag or not left or not self.Gui.Enabled then return end
+            if not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+            drag = {input = input, start = position(input), x = x, y = y, touch = touch,
+                left = left, top = top, width = width, height = height}
+            cursor(UserInputService:GetMouseLocation(), x, y, touch)
+        end)
+    end
+    bind("TitleDrag", 0, 0, UDim2.fromOffset(12, 12), UDim2.new(1, -72, 0, 48))
+    for _, side in ipairs({-1, 1}) do
+        local edge = side == 1 and UDim.new(1, -12) or UDim.new(0, 0)
+        local inset = UDim.new(0, 28)
+        bind(side == 1 and "Right" or "Left", side, 0, UDim2.new(edge, inset), UDim2.new(0, 12, 1, -56))
+        bind(side == 1 and "Bottom" or "Top", 0, side, UDim2.new(inset, edge), UDim2.new(1, -56, 0, 12))
+        for _, vertical in ipairs({-1, 1}) do
+            local origin = UDim2.new(side == 1 and 1 or 0, side == 1 and -28 or 0,
+                vertical == 1 and 1 or 0, vertical == 1 and -28 or 0)
+            local name = (vertical == 1 and "Bottom" or "Top") .. (side == 1 and "Right" or "Left")
+            bind(name, side, vertical, origin, UDim2.fromOffset(28, 28))
+        end
+    end
     self:Connect(UserInputService.InputChanged, function(input)
         if not self.Gui.Enabled then return end
         if drag and drag.touch then
             if input ~= drag.input then return end
         elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-        local point = position(input)
         if not drag then
-            local x, y = hit(point, false)
-            cursor(point, x, y, false)
+            if hovered then cursor(UserInputService:GetMouseLocation(), hovered.x, hovered.y, false) end
             return
         end
+        local point = position(input)
         local delta = (point - drag.start) / scale.Scale
         local limit = self.Gui.AbsoluteSize / scale.Scale
         if drag.x == 0 and drag.y == 0 then
@@ -340,7 +375,7 @@ function UI:Window(options)
             top, height = resizeAxis(drag.top, drag.height, dy, drag.y, 430, limit.Y)
         end
         fit()
-        cursor(point, drag.x, drag.y, drag.touch)
+        cursor(drag.touch and point or UserInputService:GetMouseLocation(), drag.x, drag.y, drag.touch)
     end)
     self:Connect(UserInputService.InputEnded, function(input)
         if drag and (input == drag.input or (not drag.touch and input.UserInputType == Enum.UserInputType.MouseButton1)) then
@@ -371,6 +406,8 @@ function Window:SetTheme(name)
     self.Theme = name
     self.Accent = Color3.fromHex(palette[1])
     self.Logo.BackgroundColor3 = self.Accent
+    self.Border.Color = self.Accent
+    self.Band.Color = ColorSequence.new(self.Accent, Color3.fromHex("F5D189"))
     local fonts = {
         Hybrid = Enum.Font.GothamBold, Midnight = Enum.Font.FredokaOne,
         Carbon = Enum.Font.Code, Frost = Enum.Font.GothamMedium,
@@ -381,7 +418,7 @@ function Window:SetTheme(name)
     self.Title.TextColor3 = name == "Courtside" and self.Accent or Color3.fromHex("F2F3F8")
     self.Panel = Color3.fromHex(palette[4])
     self.Radius = palette[5]
-    self.Frame.BackgroundColor3 = Color3.fromHex(palette[2])
+    self.Frame.BackgroundColor3 = Color3.fromHex(palette[2]):Lerp(Color3.fromHex("111214"), 0.4)
     self.Navigation.BackgroundColor3 = Color3.fromHex(palette[3])
     self.WindowCorner.CornerRadius = UDim.new(0, self.Radius)
     local horizontal = name == "Carbon" or name == "Frost"
@@ -447,7 +484,7 @@ function Window:Tab(name)
     heading.Position = UDim2.fromOffset(24, 12)
     heading.Size = UDim2.new(1, -160, 0, 40)
     heading.Font = self.Title.Font
-    local reset = button(tab.Page, "↺  Reset defaults")
+    local reset = button(tab.Page, "Reset defaults")
     reset.TextColor3 = Color3.fromHex("AAAAB6")
     tab.Reset = reset
     reset.AnchorPoint = Vector2.new(1, 0)
@@ -511,8 +548,11 @@ function Tab:Section(name)
         BorderSizePixel = 0,
     })
     window:Track(function()
-        outline.Enabled = window.Theme ~= "Slate"
-        section.Frame.BackgroundTransparency = window.Theme == "Slate" and 1 or 0
+        outline.Enabled = false
+        title.TextColor3 = window.Accent
+        title.Text = string.upper(name)
+        title.TextSize = 13
+        section.Frame.BackgroundTransparency = 1
         section.Frame.BackgroundColor3 = window.Panel
         rounded.CornerRadius = UDim.new(0, window.Radius)
     end)
