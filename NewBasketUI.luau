@@ -87,6 +87,8 @@ function UI:Window(options)
     self.Gui = new("ScreenGui", parent, {
         Name = options.Title or "NewBasketUI",
         ResetOnSpawn = false,
+        ScreenInsets = Enum.ScreenInsets.None,
+        ClipToDeviceSafeArea = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     })
     self.Frame = new("Frame", self.Gui, {
@@ -110,8 +112,8 @@ function UI:Window(options)
         width = math.min(width, w)
         height = math.min(height, h)
         local visibleHeight = self.Minimized and 60 or height
-        left = math.clamp(left or (w - width) / 2, 0, w - width)
-        top = math.clamp(top or (h - visibleHeight) / 2, 0, h - visibleHeight)
+        left = math.clamp(left or (w - width) / 2, 150 - width, w - 100)
+        top = math.clamp(top or (h - visibleHeight) / 2, 0, h - 54)
         self.Frame.Position = UDim2.fromOffset(left * scale.Scale, top * scale.Scale)
         self.Frame.Size = UDim2.fromOffset(width, visibleHeight)
     end
@@ -153,6 +155,8 @@ function UI:Window(options)
     end
     self.Logo = logo
     local title = label(self.Frame, options.Title or "NewBasket", 19)
+    self.Title = title
+    self.TitleText = title.Text
     title.Position = UDim2.fromOffset(60, 0)
     title.Size = UDim2.new(1, -100, 0, 60)
     title.Font = Enum.Font.GothamBold
@@ -211,95 +215,141 @@ function UI:Window(options)
             drag = nil
         end
     end)
+    local pointer = new("Frame", self.Gui, {
+        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(28, 28),
+        BackgroundTransparency = 1, Visible = false, ZIndex = 30,
+    })
+    local function stroke(x, y, length, angle)
+        for layer = 1, 2 do
+            new("Frame", pointer, {
+                AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y),
+                Size = UDim2.fromOffset(length + (layer == 1 and 2 or 0), layer == 1 and 5 or 2),
+                BackgroundColor3 = layer == 1 and Color3.new() or Color3.new(1, 1, 1),
+                BorderSizePixel = 0, Rotation = angle, ZIndex = layer,
+            })
+        end
+    end
+    stroke(14, 14, 22, 0)
+    for _, sign in ipairs({-1, 1}) do
+        stroke(14 + sign * 8, 11, 9, sign * 45)
+        stroke(14 + sign * 8, 17, 9, -sign * 45)
+    end
     local hint = label(self.Gui, "", 14)
     hint.Visible = false
-    hint.ZIndex = 20
+    hint.ZIndex = 29
     hint.BackgroundColor3 = Color3.fromHex("19191F")
     hint.BackgroundTransparency = 0.05
     hint.TextXAlignment = Enum.TextXAlignment.Center
+    hint.Size = UDim2.fromOffset(110, 30)
     corner(hint, 6)
-    local function showHint(input, arrow)
-        if not arrow or self.Minimized then
-            hint.Visible = false
-            return
+    local previousIcon
+    local function restore()
+        pointer.Visible = false
+        hint.Visible = false
+        if previousIcon ~= nil then
+            UserInputService.MouseIconEnabled = previousIcon
+            previousIcon = nil
         end
-        local point = input.Position
-        local size = self.Gui.AbsoluteSize
-        local length = drag and 144 or 34
-        hint.Size = UDim2.fromOffset(length, 30)
-        hint.Text = arrow
+    end
+    local function release()
+        drag = nil
+        restore()
+    end
+    self.ReleasePointer = release
+    local function hit(point, touch)
+        local offset = point - self.Frame.AbsolutePosition
+        local size = self.Frame.AbsoluteSize
+        local margin = touch and 14 or 9
+        local cornerSize = math.min(touch and 32 or 24, size.Y / 3)
+        if offset.X < -margin or offset.Y < -margin
+            or offset.X > size.X + margin or offset.Y > size.Y + margin then return end
+        local function side(value, extent, range)
+            if value <= range then return -1 end
+            if value >= extent - range then return 1 end
+            return 0
+        end
+        if not self.Minimized then
+            local x = side(offset.X, size.X, cornerSize)
+            local y = side(offset.Y, size.Y, cornerSize)
+            if x ~= 0 and y ~= 0 then return x, y end
+            x = side(offset.X, size.X, margin)
+            y = side(offset.Y, size.Y, margin)
+            if x ~= 0 or y ~= 0 then return x, y end
+        end
+        if offset.Y >= 0 and offset.Y < 60 * scale.Scale and offset.X >= 0
+            and offset.X < size.X - 58 * scale.Scale then return 0, 0 end
+    end
+    local function cursor(point, x, y, touch)
+        if not x or (x == 0 and y == 0) then restore() return end
+        if not touch then
+            if previousIcon == nil then previousIcon = UserInputService.MouseIconEnabled end
+            UserInputService.MouseIconEnabled = false
+            pointer.Position = UDim2.fromOffset(point.X, point.Y)
+            pointer.Rotation = x == 0 and 90 or x * y * 45
+            pointer.Visible = true
+        end
         if drag then
-            hint.Text = string.format("%s  %d × %d", arrow, math.round(width * scale.Scale), math.round(height * scale.Scale))
-        end
-        hint.Position = UDim2.fromOffset(math.max(0, math.min(point.X + 12, size.X - length)),
-            math.max(0, point.Y + 46 > size.Y and point.Y - 36 or point.Y + 12))
-        hint.Visible = true
-    end
-    local function handle(x, y, arrow, position, size)
-        local area = new("Frame", self.Frame, {
-            Active = true, BackgroundTransparency = 1, Position = position, Size = size, ZIndex = 8,
-        })
-        if arrow then
-            area.InputChanged:Connect(function(input)
-                if not drag then showHint(input, arrow) end
-            end)
-            area.MouseLeave:Connect(function()
-                if not drag then hint.Visible = false end
-            end)
-        end
-        area.InputBegan:Connect(function(input)
-            if drag or not left or (arrow and self.Minimized) then return end
-            if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-            drag = {input = input, start = input.Position, x = x, y = y, arrow = arrow,
-                left = left, top = top, width = width, height = height}
-            showHint(input, arrow)
-        end)
-    end
-    handle(0, 0, nil, UDim2.fromOffset(10, 8), UDim2.new(1, -70, 0, 50))
-    for _, side in ipairs({-1, 1}) do
-        local edge = side == 1 and UDim.new(1, -8) or UDim.new()
-        handle(side, 0, "↔", UDim2.new(edge, UDim.new(0, 18)), UDim2.new(0, 8, 1, -36))
-        handle(0, side, "↕", UDim2.new(UDim.new(0, 18), edge), UDim2.new(1, -36, 0, 8))
-        for _, vertical in ipairs({-1, 1}) do
-            local x = side == 1 and UDim.new(1, -18) or UDim.new()
-            local y = vertical == 1 and UDim.new(1, -18) or UDim.new()
-            handle(side, vertical, side == vertical and "⤡" or "⤢", UDim2.new(x, y), UDim2.fromOffset(18, 18))
+            local size = self.Gui.AbsoluteSize
+            hint.Text = string.format("%d × %d", math.round(width * scale.Scale), math.round(height * scale.Scale))
+            hint.Position = UDim2.fromOffset(math.max(0, math.min(point.X + 20, size.X - 110)),
+                point.Y + 54 > size.Y and point.Y - 52 or point.Y + 20)
+            hint.Visible = true
         end
     end
     local function resizeAxis(origin, length, delta, side, minimum, limit)
-        if side < 0 then
-            local offset = math.clamp(delta, -origin, length - minimum)
-            return origin + offset, length - offset
-        elseif side > 0 then
-            return origin, math.clamp(length + delta, minimum, math.max(minimum, limit - origin))
-        end
-        return origin, length
+        if side == 0 then return origin, length end
+        local nextLength = math.clamp(length + side * delta, minimum, limit)
+        if side < 0 then return origin + length - nextLength, nextLength end
+        return origin, nextLength
     end
+    local function position(input)
+        if input.UserInputType == Enum.UserInputType.Touch then
+            return Vector2.new(input.Position.X, input.Position.Y) + game:GetService("GuiService"):GetGuiInset()
+        end
+        return UserInputService:GetMouseLocation()
+    end
+    self:Connect(UserInputService.InputBegan, function(input)
+        local touch = input.UserInputType == Enum.UserInputType.Touch
+        if not self.Gui.Enabled or drag or not left then return end
+        if not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        local point = position(input)
+        local x, y = hit(point, touch)
+        if not x then return end
+        drag = {input = input, start = point, x = x, y = y, touch = touch,
+            left = left, top = top, width = width, height = height}
+        cursor(point, x, y, touch)
+    end)
     self:Connect(UserInputService.InputChanged, function(input)
-        if not drag then return end
-        if drag.input.UserInputType == Enum.UserInputType.Touch then
+        if not self.Gui.Enabled then return end
+        if drag and drag.touch then
             if input ~= drag.input then return end
         elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-        local delta = (input.Position - drag.start) / scale.Scale
+        local point = position(input)
+        if not drag then
+            local x, y = hit(point, false)
+            cursor(point, x, y, false)
+            return
+        end
+        local delta = (point - drag.start) / scale.Scale
         local limit = self.Gui.AbsoluteSize / scale.Scale
-        if drag.arrow then
-            left, width = resizeAxis(drag.left, drag.width, delta.X, drag.x, 650, limit.X)
-            top, height = resizeAxis(drag.top, drag.height, delta.Y, drag.y, 430, limit.Y)
-        else
+        if drag.x == 0 and drag.y == 0 then
             left, top = drag.left + delta.X, drag.top + delta.Y
+        else
+            local dy = drag.y < 0 and math.max(delta.Y, -drag.top) or delta.Y
+            left, width = resizeAxis(drag.left, drag.width, delta.X, drag.x, 650, limit.X)
+            top, height = resizeAxis(drag.top, drag.height, dy, drag.y, 430, limit.Y)
         end
         fit()
-        showHint(input, drag.arrow)
+        cursor(point, drag.x, drag.y, drag.touch)
     end)
-    local function release()
-        drag = nil
-        hint.Visible = false
-    end
     self:Connect(UserInputService.InputEnded, function(input)
-        if drag and input == drag.input then release() end
+        if drag and (input == drag.input or (not drag.touch and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            release()
+        end
     end)
     self:Connect(UserInputService.WindowFocusReleased, release)
     self:Connect(self.Gui:GetPropertyChangedSignal("Enabled"), release)
+    self.Gui.Destroying:Connect(release)
     self:SetTheme(self.Theme)
     return self
 end
@@ -321,6 +371,14 @@ function Window:SetTheme(name)
     self.Theme = name
     self.Accent = Color3.fromHex(palette[1])
     self.Logo.BackgroundColor3 = self.Accent
+    local fonts = {
+        Hybrid = Enum.Font.GothamBold, Midnight = Enum.Font.FredokaOne,
+        Carbon = Enum.Font.Code, Frost = Enum.Font.GothamMedium,
+        Courtside = Enum.Font.GothamBlack, Slate = Enum.Font.SourceSansSemibold,
+    }
+    self.Title.Font = fonts[name]
+    self.Title.Text = (name == "Carbon" or name == "Courtside") and string.upper(self.TitleText) or self.TitleText
+    self.Title.TextColor3 = name == "Courtside" and self.Accent or Color3.fromHex("F2F3F8")
     self.Panel = Color3.fromHex(palette[4])
     self.Radius = palette[5]
     self.Frame.BackgroundColor3 = Color3.fromHex(palette[2])
@@ -340,6 +398,7 @@ function Window:SetTheme(name)
 end
 
 function Window:Destroy()
+    self.ReleasePointer()
     self.CameraCleanup()
     for _, connection in ipairs(self.Connections) do connection:Disconnect() end
     self.Gui:Destroy()
@@ -370,9 +429,24 @@ function Window:Tab(name)
         Visible = false,
     })
     local heading = label(tab.Page, name, 25)
+    local marker = new("Frame", tab.Button, {
+        BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, -12, 0.5, 0),
+    })
+    corner(marker, 2)
+    local function styleTab()
+        marker.Visible = tab.Page.Visible
+        marker.BackgroundColor3 = self.Accent
+        marker.Rotation = self.Theme == "Courtside" and 14 or 0
+        marker.Size = UDim2.fromOffset(self.Theme == "Carbon" and 2 or 4, 21)
+        heading.Font = self.Title.Font
+        heading.Text = self.Theme == "Courtside" and string.upper(name) or name
+    end
+    tab.Page:GetPropertyChangedSignal("Visible"):Connect(styleTab)
+    self:Track(styleTab)
     heading.Position = UDim2.fromOffset(24, 12)
     heading.Size = UDim2.new(1, -160, 0, 40)
-    heading.Font = Enum.Font.GothamBold
+    heading.Font = self.Title.Font
     local reset = button(tab.Page, "↺  Reset defaults")
     reset.TextColor3 = Color3.fromHex("AAAAB6")
     tab.Reset = reset
@@ -661,6 +735,15 @@ function Window:AddConfigs(filename)
     status.Size = UDim2.new(1, 0, 0, 32)
     local stored = {profiles = {}}
     local selected
+    local picker = button(section.Frame, "No saved configs")
+    picker.Size = UDim2.new(1, 0, 0, 36)
+    picker.BackgroundColor3 = Color3.fromHex("101015")
+    picker.BackgroundTransparency = 0
+    picker.TextTruncate = Enum.TextTruncate.AtEnd
+    corner(picker, 6)
+    local arrow = label(picker, "▾", 18)
+    arrow.Position = UDim2.new(1, -26, 0, 0)
+    arrow.Size = UDim2.fromOffset(22, 36)
     local entries = new("ScrollingFrame", section.Frame, {
         Size = UDim2.new(1, 0, 0, 120), BackgroundTransparency = 1,
         CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -668,6 +751,14 @@ function Window:AddConfigs(filename)
     })
     list(entries, 3)
     local rows = {}
+    local function expand(open)
+        entries.Visible = open and next(rows) ~= nil
+        arrow.Text = entries.Visible and "▴" or "▾"
+        arrow.Visible = next(rows) ~= nil
+        picker.Text = selected or (next(rows) and "Choose a config" or "No saved configs")
+    end
+    expand(false)
+    picker.Activated:Connect(function() expand(not entries.Visible) end)
     local function highlight()
         for name, row in pairs(rows) do
             row.BackgroundColor3 = self.Accent
@@ -677,6 +768,7 @@ function Window:AddConfigs(filename)
     self:Track(highlight)
     local function selectProfile(name)
         selected = name
+        expand(false)
         nameBox.Text = name
         status.Text = "Selected " .. name
         highlight()
@@ -697,6 +789,7 @@ function Window:AddConfigs(filename)
             row.Activated:Connect(function() selectProfile(name) end)
             rows[name] = row
         end
+        expand(false)
         highlight()
     end
     if not (isfile and readfile and writefile) then
@@ -788,6 +881,29 @@ function Window:AddConfigs(filename)
     local actions = section
     actions:Button("Save Config", save)
     actions:Button("Load Config", loadProfile)
+    local remove = actions:Button("Remove Config", function()
+        if not selected or not stored.profiles[selected] then
+            status.Text = "Choose a saved config first"
+            return
+        end
+        local name = selected
+        local updated = {active = stored.active, profiles = table.clone(stored.profiles)}
+        updated.profiles[name] = nil
+        if updated.active == name then updated.active = nil end
+        if not persist(updated) then
+            status.Text = "Remove failed"
+            return
+        end
+        selected = nil
+        expand(false)
+        if nameBox.Text == name then nameBox.Text = "" end
+        if self.Footer.Text == "●  " .. name then self.Footer.Text = "Unsaved" end
+        status.Text = "Removed " .. name
+    end)
+    self:Track(function()
+        remove.TextColor3 = Color3.fromHex("FF9298")
+        remove.BackgroundColor3 = Color3.fromHex("EF5660")
+    end)
     actions:Button("Set Auto Load", function()
         if not stored.profiles[selected] then
             status.Text = "Save this config first"
