@@ -97,13 +97,25 @@ function UI:Window(options)
         ClipsDescendants = true,
     })
     local scale = new("UIScale", self.Frame, {})
+    self.Keybind = options.Keybind or Enum.KeyCode.F8
+    self.Frame.AnchorPoint = Vector2.zero
+    local width, height = 720, 538
+    local left, top
+    local drag
     local function fit()
-        local camera = Workspace.CurrentCamera
-        if camera then
-            local size = camera.ViewportSize
-            scale.Scale = math.clamp(math.min((size.X - 24) / 720, (size.Y - 36) / 538), 0.1, 1)
-        end
+        local size = self.Gui.AbsoluteSize
+        if size.X < 1 or size.Y < 1 then return end
+        scale.Scale = math.min(1, size.X / 660, size.Y / 440)
+        local w, h = size.X / scale.Scale, size.Y / scale.Scale
+        width = math.min(width, w)
+        height = math.min(height, h)
+        local visibleHeight = self.Minimized and 60 or height
+        left = math.clamp(left or (w - width) / 2, 0, w - width)
+        top = math.clamp(top or (h - visibleHeight) / 2, 0, h - visibleHeight)
+        self.Frame.Position = UDim2.fromOffset(left * scale.Scale, top * scale.Scale)
+        self.Frame.Size = UDim2.fromOffset(width, visibleHeight)
     end
+    self:Connect(self.Gui:GetPropertyChangedSignal("AbsoluteSize"), fit)
     fit()
     local cameraConnection
     local function watchCamera()
@@ -180,14 +192,114 @@ function UI:Window(options)
     minimize.Activated:Connect(function()
         self.Body.Visible = not self.Body.Visible
         self.Footer.Visible = self.Body.Visible
-        self.Frame.Size = UDim2.fromOffset(720, self.Body.Visible and 538 or 60)
+        self.Minimized = not self.Body.Visible
+        fit()
         minimize.Text = self.Body.Visible and "−" or "+"
     end)
     self:Connect(UserInputService.InputBegan, function(input, processed)
-        if not processed and input.KeyCode == (options.Keybind or Enum.KeyCode.F8) then
+        if input.UserInputType ~= Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() then return end
+        if self.Binding then
+            if input.KeyCode ~= Enum.KeyCode.Escape and input.KeyCode ~= Enum.KeyCode.Unknown then
+                self.Keybind = input.KeyCode
+            end
+            self.Binding = false
+            self.KeyButton.Text = self.Keybind.Name
+            return
+        end
+        if not processed and input.KeyCode == self.Keybind then
             self.Gui.Enabled = not self.Gui.Enabled
+            drag = nil
         end
     end)
+    local hint = label(self.Gui, "", 14)
+    hint.Visible = false
+    hint.ZIndex = 20
+    hint.BackgroundColor3 = Color3.fromHex("19191F")
+    hint.BackgroundTransparency = 0.05
+    hint.TextXAlignment = Enum.TextXAlignment.Center
+    corner(hint, 6)
+    local function showHint(input, arrow)
+        if not arrow or self.Minimized then
+            hint.Visible = false
+            return
+        end
+        local point = input.Position
+        local size = self.Gui.AbsoluteSize
+        local length = drag and 144 or 34
+        hint.Size = UDim2.fromOffset(length, 30)
+        hint.Text = arrow
+        if drag then
+            hint.Text = string.format("%s  %d × %d", arrow, math.round(width * scale.Scale), math.round(height * scale.Scale))
+        end
+        hint.Position = UDim2.fromOffset(math.max(0, math.min(point.X + 12, size.X - length)),
+            math.max(0, point.Y + 46 > size.Y and point.Y - 36 or point.Y + 12))
+        hint.Visible = true
+    end
+    local function handle(x, y, arrow, position, size)
+        local area = new("Frame", self.Frame, {
+            Active = true, BackgroundTransparency = 1, Position = position, Size = size, ZIndex = 8,
+        })
+        if arrow then
+            area.InputChanged:Connect(function(input)
+                if not drag then showHint(input, arrow) end
+            end)
+            area.MouseLeave:Connect(function()
+                if not drag then hint.Visible = false end
+            end)
+        end
+        area.InputBegan:Connect(function(input)
+            if drag or not left or (arrow and self.Minimized) then return end
+            if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+            drag = {input = input, start = input.Position, x = x, y = y, arrow = arrow,
+                left = left, top = top, width = width, height = height}
+            showHint(input, arrow)
+        end)
+    end
+    handle(0, 0, nil, UDim2.fromOffset(10, 8), UDim2.new(1, -70, 0, 50))
+    for _, side in ipairs({-1, 1}) do
+        local edge = side == 1 and UDim.new(1, -8) or UDim.new()
+        handle(side, 0, "↔", UDim2.new(edge, UDim.new(0, 18)), UDim2.new(0, 8, 1, -36))
+        handle(0, side, "↕", UDim2.new(UDim.new(0, 18), edge), UDim2.new(1, -36, 0, 8))
+        for _, vertical in ipairs({-1, 1}) do
+            local x = side == 1 and UDim.new(1, -18) or UDim.new()
+            local y = vertical == 1 and UDim.new(1, -18) or UDim.new()
+            handle(side, vertical, side == vertical and "⤡" or "⤢", UDim2.new(x, y), UDim2.fromOffset(18, 18))
+        end
+    end
+    local function resizeAxis(origin, length, delta, side, minimum, limit)
+        if side < 0 then
+            local offset = math.clamp(delta, -origin, length - minimum)
+            return origin + offset, length - offset
+        elseif side > 0 then
+            return origin, math.clamp(length + delta, minimum, math.max(minimum, limit - origin))
+        end
+        return origin, length
+    end
+    self:Connect(UserInputService.InputChanged, function(input)
+        if not drag then return end
+        if drag.input.UserInputType == Enum.UserInputType.Touch then
+            if input ~= drag.input then return end
+        elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+        local delta = (input.Position - drag.start) / scale.Scale
+        local limit = self.Gui.AbsoluteSize / scale.Scale
+        if drag.arrow then
+            left, width = resizeAxis(drag.left, drag.width, delta.X, drag.x, 650, limit.X)
+            top, height = resizeAxis(drag.top, drag.height, delta.Y, drag.y, 430, limit.Y)
+        else
+            left, top = drag.left + delta.X, drag.top + delta.Y
+        end
+        fit()
+        showHint(input, drag.arrow)
+    end)
+    local function release()
+        drag = nil
+        hint.Visible = false
+    end
+    self:Connect(UserInputService.InputEnded, function(input)
+        if drag and input == drag.input then release() end
+    end)
+    self:Connect(UserInputService.WindowFocusReleased, release)
+    self:Connect(self.Gui:GetPropertyChangedSignal("Enabled"), release)
     self:SetTheme(self.Theme)
     return self
 end
@@ -471,9 +583,36 @@ function Section:Button(name, callback)
 end
 
 function Window:AddSettings()
+    if self.Settings then return self.Settings end
     local window = self
     local settings = self:Tab("Settings")
+    self.Settings = settings
     local appearance = settings:Section("Appearance")
+    local keyRow = appearance:Row("Show / hide menu")
+    local key = button(keyRow, self.Keybind.Name)
+    self.KeyButton = key
+    key.Size = UDim2.new(0.48, 0, 0, 30)
+    key.Position = UDim2.new(1, 0, 0.5, 0)
+    key.AnchorPoint = Vector2.new(1, 0.5)
+    key.BackgroundTransparency = 0.85
+    corner(key, 6)
+    self:Track(function() key.BackgroundColor3 = self.Accent end)
+    local function cancelBinding()
+        self.Binding = false
+        key.Text = self.Keybind.Name
+    end
+    key.Activated:Connect(function()
+        if self.Binding then
+            cancelBinding()
+        else
+            self.Binding = true
+            key.Text = "Press a key"
+        end
+    end)
+    settings.Page:GetPropertyChangedSignal("Visible"):Connect(cancelBinding)
+    self.Body:GetPropertyChangedSignal("Visible"):Connect(cancelBinding)
+    self:Connect(UserInputService.TextBoxFocused, cancelBinding)
+    self:Connect(UserInputService.WindowFocusReleased, cancelBinding)
     appearance:Toggle({Name = "Compact rows", Default = false, Callback = function(value)
         window.Compact = value
         for _, callback in ipairs(window.Refresh) do callback() end
@@ -508,28 +647,58 @@ function Window:AddSettings()
 end
 
 function Window:AddConfigs(filename)
-    local tab = self:Tab("Configs")
-    tab.Reset.Visible = false
-    local section = tab:Section("Profiles")
-    local status = label(section.Frame, "Select a profile", 13)
+    local tab = self:AddSettings()
+    local section = tab:Section("Configs")
+    local nameBox = new("TextBox", section.Frame, {
+        PlaceholderText = "Config name", Text = "", ClearTextOnFocus = false,
+        Size = UDim2.new(1, 0, 0, 34), Font = Enum.Font.GothamMedium,
+        TextSize = 14, TextColor3 = Color3.fromHex("EEEEF5"),
+        BackgroundColor3 = Color3.fromHex("101015"), BorderSizePixel = 0,
+    })
+    corner(nameBox, 6)
+    local status = label(section.Frame, filename, 13)
+    status.TextTruncate = Enum.TextTruncate.AtEnd
     status.Size = UDim2.new(1, 0, 0, 32)
     local stored = {profiles = {}}
-    local selected = "Default"
-    local slots = {}
-    local function selectSlot(name)
-        selected = name
-        for slot, action in pairs(slots) do
-            action.BackgroundTransparency = slot == selected and 0.78 or 0.96
-            local suffix = stored.profiles[slot] and "" or "   ·   Empty"
-            if stored.active == slot then suffix = "   ·   Auto Load" end
-            action.Text = slot .. suffix
+    local selected
+    local entries = new("ScrollingFrame", section.Frame, {
+        Size = UDim2.new(1, 0, 0, 120), BackgroundTransparency = 1,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollBarThickness = 4, BorderSizePixel = 0,
+    })
+    list(entries, 3)
+    local rows = {}
+    local function highlight()
+        for name, row in pairs(rows) do
+            row.BackgroundColor3 = self.Accent
+            row.BackgroundTransparency = selected == name and 0.78 or 0.96
         end
-        status.Text = "Selected " .. selected
     end
-    for _, name in ipairs({"Default", "Profile 2", "Profile 3"}) do
-        slots[name] = section:Button(name, function() selectSlot(name) end)
+    self:Track(highlight)
+    local function selectProfile(name)
+        selected = name
+        nameBox.Text = name
+        status.Text = "Selected " .. name
+        highlight()
     end
-    selectSlot(selected)
+    local function refresh()
+        for _, row in pairs(rows) do row:Destroy() end
+        table.clear(rows)
+        local names = {}
+        for name in pairs(stored.profiles) do table.insert(names, name) end
+        table.sort(names)
+        entries.Size = UDim2.new(1, 0, 0, math.min(#names, 4) * 35)
+        for index, name in ipairs(names) do
+            local row = button(entries, (stored.active == name and "Auto Load   ·   " or "") .. name)
+            row.Size = UDim2.new(1, -6, 0, 32)
+            row.LayoutOrder = index
+            row.TextTruncate = Enum.TextTruncate.AtEnd
+            corner(row, 5)
+            row.Activated:Connect(function() selectProfile(name) end)
+            rows[name] = row
+        end
+        highlight()
+    end
     if not (isfile and readfile and writefile) then
         status.Text = "File storage unavailable"
         return tab
@@ -545,6 +714,12 @@ function Window:AddConfigs(filename)
         return tab
     end
     stored = data
+    for name in pairs(stored.profiles) do
+        if type(name) ~= "string" then
+            status.Text = "Invalid config names"
+            return tab
+        end
+    end
     local function persist(nextData)
         local saved = pcall(function()
             local json = HttpService:JSONEncode(nextData)
@@ -553,20 +728,30 @@ function Window:AddConfigs(filename)
         end)
         if saved then
             stored = nextData
-            selectSlot(selected)
+            refresh()
         end
         return saved
     end
     local function save()
-        local profile = {theme = self.Theme, values = {}}
+        local name = nameBox.Text:match("^%s*(.-)%s*$")
+        if name == "" then
+            status.Text = "Enter a config name"
+            return
+        end
+        if stored.profiles[name] and name ~= selected then
+            status.Text = "Select this config to overwrite it"
+            return
+        end
+        local profile = {theme = self.Theme, keybind = self.Keybind.Name, values = {}}
         for _, page in ipairs(self.Tabs) do
             for _, control in ipairs(page.Controls) do
                 profile.values[control.Key] = control.Value
             end
         end
         local nextData = {active = stored.active, profiles = table.clone(stored.profiles)}
-        nextData.profiles[selected] = profile
+        nextData.profiles[name] = profile
         if persist(nextData) then
+            selectProfile(name)
             self.Footer.Text = "●  " .. selected
             status.Text = "Saved " .. selected
         else
@@ -584,6 +769,11 @@ function Window:AddConfigs(filename)
             return
         end
         self:SetTheme(profile.theme)
+        local valid, savedKey = pcall(function() return Enum.KeyCode[profile.keybind] end)
+        self.Keybind = valid and typeof(savedKey) == "EnumItem" and savedKey ~= Enum.KeyCode.Unknown
+            and savedKey or Enum.KeyCode.F8
+        self.Binding = false
+        self.KeyButton.Text = self.Keybind.Name
         for _, page in ipairs(self.Tabs) do
             for _, control in ipairs(page.Controls) do
                 local value = profile.values[control.Key]
@@ -595,7 +785,7 @@ function Window:AddConfigs(filename)
         self.Footer.Text = "●  " .. selected
         status.Text = "Loaded " .. selected
     end
-    local actions = tab:Section("Actions")
+    local actions = section
     actions:Button("Save Config", save)
     actions:Button("Load Config", loadProfile)
     actions:Button("Set Auto Load", function()
@@ -610,8 +800,11 @@ function Window:AddConfigs(filename)
         local saved = persist({profiles = stored.profiles})
         status.Text = saved and "Auto Load disabled" or "Save failed"
     end)
-    selectSlot(slots[stored.active] and stored.active or "Default")
-    if stored.active == selected and stored.profiles[selected] then loadProfile() end
+    refresh()
+    if stored.profiles[stored.active] then
+        selectProfile(stored.active)
+        loadProfile()
+    end
     return tab
 end
 
